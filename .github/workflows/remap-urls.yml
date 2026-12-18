@@ -1,0 +1,71 @@
+name: Remap old ios151 URLs to fork
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  remap:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Batch replace
+        shell: bash
+        run: |
+          set -e
+          echo "== 替换前命中文件 =="
+          grep -RIl "ios151/Rewrite" . \
+            --exclude-dir=.git \
+            --exclude-dir=.github || true
+
+          # 先处理带 refs/heads 的完整 raw 地址
+          find . -type f \
+            ! -path "./.git/*" \
+            ! -path "./.github/*" \
+            ! -name "all.conf" \
+            -print0 | xargs -0 perl -i -pe 's{raw\.githubusercontent\.com/ios151/Rewrite/refs/heads/main}{raw.githubusercontent.com/xrlang/Rewrite-ios151/main}g'
+
+          # 再处理不带 refs/heads 的 raw 地址
+          find . -type f \
+            ! -path "./.git/*" \
+            ! -path "./.github/*" \
+            ! -name "all.conf" \
+            -print0 | xargs -0 perl -i -pe 's{raw\.githubusercontent\.com/ios151/Rewrite/main}{raw.githubusercontent.com/xrlang/Rewrite-ios151/main}g'
+
+          # 处理 github 页面链接
+          find . -type f \
+            ! -path "./.git/*" \
+            ! -path "./.github/*" \
+            ! -name "all.conf" \
+            -print0 | xargs -0 perl -i -pe 's{github\.com/ios151/Rewrite}{github.com/xrlang/Rewrite-ios151}g'
+
+          # 兜底：剩下的 ios151/Rewrite
+          find . -type f \
+            ! -path "./.git/*" \
+            ! -path "./.github/*" \
+            ! -name "all.conf" \
+            -print0 | xargs -0 perl -i -pe 's{ios151/Rewrite}{xrlang/Rewrite-ios151}g'
+
+          echo "== 替换后残留检查 =="
+          grep -RIn "ios151/Rewrite" . \
+            --exclude-dir=.git \
+            --exclude-dir=.github || echo "没有残留"
+
+      - name: Commit and push
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "没有需要提交的改动"
+          else
+            git commit -m "chore: remap ios151 Rewrite URLs to fork"
+            git push origin HEAD:main
+          fi
