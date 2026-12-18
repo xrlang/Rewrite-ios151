@@ -1,0 +1,100 @@
+name: Remap URLs and build merged.conf
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - 'merged.conf'
+      - '.github/workflows/remap-and-merge.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  remap-merge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Replace old URLs
+        shell: bash
+        run: |
+          set -e
+          echo "== 命中文件（替换前）=="
+          grep -RIl "ios151/Rewrite" . --exclude-dir=.git --exclude-dir=.github || true
+
+          find . -type f \
+            ! -path "./.git/*" \
+            ! -path "./.github/*" \
+            ! -name "merged.conf" \
+            ! -name "all.conf" \
+            -print0 | while IFS= read -r -d '' f; do
+              perl -i -pe 's{raw\.githubusercontent\.com/ios151/Rewrite/refs/heads/main}{raw.githubusercontent.com/xrlang/Rewrite-ios151/main}g' "$f"
+              perl -i -pe 's{raw\.githubusercontent\.com/ios151/Rewrite/main}{raw.githubusercontent.com/xrlang/Rewrite-ios151/main}g' "$f"
+              perl -i -pe 's{github\.com/ios151/Rewrite}{github.com/xrlang/Rewrite-ios151}g' "$f"
+              perl -i -pe 's{ios151/Rewrite}{xrlang/Rewrite-ios151}g' "$f"
+            done
+
+          echo "== 残留检查 =="
+          grep -RIn "ios151/Rewrite" . --exclude-dir=.git --exclude-dir=.github || echo "无残留"
+
+      - name: Build merged.conf
+        shell: bash
+        run: |
+          set -e
+          OUT="merged.conf"
+          RULES="$(mktemp)"
+          HOSTS="$(mktemp)"
+
+          echo "[rewrite_local]" > "$OUT"
+
+          find . -type f -name "*.conf" \
+            ! -path "./.git/*" \
+            ! -name "merged.conf" \
+            ! -name "all.conf" \
+            | sort | while read -r f; do
+              awk '
+                /^[[:space:]]*\[rewrite_local\][[:space:]]*$/ { mode="rewrite"; next }
+                /^[[:space:]]*\[mitm\][[:space:]]*$/ { mode="mitm"; next }
+                /^[[:space:]]*\[/ { mode=""; next }
+                {
+                  line=$0
+                  trimmed=line
+                  sub(/^[[:space:]]+/,"",trimmed)
+                  if (trimmed=="" || trimmed ~ /^#/) next
+                  if (mode=="rewrite") print line >> "'"$RULES"'";
+                  if (mode=="mitm" && trimmed ~ /^hostname[[:space:]]*=/) {
+                    sub(/^hostname[[:space:]]*=[[:space:]]*/,"",trimmed)
+                    gsub(/[[:space:]]/,"",trimmed)
+                    if (trimmed!="") print trimmed >> "'"$HOSTS"'"
+                  }
+                }
+              ' "$f"
+            done
+
+          sort -u "$RULES" >> "$OUT"
+          echo "" >> "$OUT"
+          echo "[mitm]" >> "$OUT"
+          {
+            printf 'hostname = '
+            sort -u "$HOSTS" | paste -sd, -
+          } >> "$OUT"
+
+          rm -f "$RULES" "$HOSTS"
+          echo "==== merged.conf ===="
+          cat "$OUT"
+
+      - name: Commit
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "没有改动"
+          else
+            git commit -m "chore: remap urls and rebuild merged.conf"
+            git push origin HEAD:main
+          fi
