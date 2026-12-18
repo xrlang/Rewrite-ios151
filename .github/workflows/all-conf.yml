@@ -1,0 +1,58 @@
+name: Build all.conf
+
+on:
+  push:
+    branches: [ main ]
+    paths-ignore:
+      - 'all.conf'
+      - '.github/workflows/all-conf.yml'
+  workflow_dispatch:
+  schedule:
+    - cron: '0 18 * * *'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Generate all.conf
+        shell: bash
+        run: |
+          set -e
+          OWNER="${{ github.repository_owner }}"
+          REPO="${{ github.event.repository.name }}"
+          BRANCH="main"
+          RAW_BASE="https://raw.githubusercontent.com/${OWNER}/${REPO}/${BRANCH}"
+
+          echo "[rewrite_remote]" > all.conf
+
+          find . -type f -name "*.conf" \
+            ! -path "./.git/*" \
+            ! -name "all.conf" \
+            | sort | while read -r f; do
+              rel="${f#./}"
+              url="${RAW_BASE}/${rel}"
+              tag="$(basename "$rel" .conf)"
+              echo "${url}, tag=${tag}, update-interval=86400, opt-parser=false, enabled=true" >> all.conf
+            done
+
+          echo "---- all.conf ----"
+          cat all.conf
+
+      - name: Commit
+        shell: bash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add all.conf
+          if git diff --cached --quiet; then
+            echo "No changes"
+          else
+            git commit -m "chore: auto update all.conf"
+            git push
+          fi
